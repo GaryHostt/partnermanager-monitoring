@@ -1,0 +1,22 @@
+# Secure Configuration Template
+# Copy this file to secure-config.yaml and update with your encrypted values
+# Use MuleSoft's secure configuration properties module to encrypt sensitive values
+
+api:
+  access:
+    # Partner Manager API access token (encrypt this value)
+    token: "your-encrypted-access-token-here"
+    
+servicenow:
+  # ServiceNow instance URL (encrypt this value)
+  url: "your-encrypted-servicenow-url-here"
+  # ServiceNow username (encrypt this value)  
+  username: "your-encrypted-username-here"
+  # ServiceNow password (encrypt this value)
+  password: "your-encrypted-password-here"
+
+# Instructions for encryption:
+# 1. Install the secure properties tool: https://docs.mulesoft.com/mule-runtime/4.4/secure-configuration-properties
+# 2. Generate encryption key: java -cp secure-properties-tool.jar com.mulesoft.tools.SecurePropertiesTool string encrypt Blowfish CBC your-key "value-to-encrypt"
+# 3. Set encryption key as environment variable: export encryption.key=your-encryption-key
+# 4. Uncomment the secure-properties:config in global.xml

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:http="http://www.mulesoft.org/schema/mule/http"
+      xmlns:os="http://www.mulesoft.org/schema/mule/os"
+      xmlns:file="http://www.mulesoft.org/schema/mule/file"
+      xmlns:secure-properties="http://www.mulesoft.org/schema/mule/secure-properties"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+        http://www.mulesoft.org/schema/mule/os http://www.mulesoft.org/schema/mule/os/current/mule-os.xsd
+        http://www.mulesoft.org/schema/mule/file http://www.mulesoft.org/schema/mule/file/current/mule-file.xsd
+        http://www.mulesoft.org/schema/mule/secure-properties http://www.mulesoft.org/schema/mule/secure-properties/current/mule-secure-properties.xsd">
+
+    <!-- Configuration Properties -->
+    <configuration-properties file="config.yaml" doc:name="Configuration properties" doc:id="config-properties"/>
+    
+    <!-- Secure Configuration Properties (for production use) -->
+    <!-- <secure-properties:config name="Secure_Properties_Config" file="secure-config.yaml" key="${encryption.key}" doc:name="Secure Properties Config" doc:id="secure-properties-config"/> -->
+
+    <!-- HTTP Request Configuration for Partner Manager API -->
+    <http:request-config name="Partner_Manager_HTTP_Request_configuration" doc:name="HTTP Request configuration" doc:id="partner-manager-http-config">
+        <http:request-connection host="anypoint.mulesoft.com" port="443" protocol="HTTPS"/>
+        <http:default-headers>
+            <http:default-header key="Content-Type" value="application/json"/>
+            <http:default-header key="Accept" value="application/json"/>
+        </http:default-headers>
+    </http:request-config>
+
+    <!-- Object Store Configuration for Watermarking -->
+    <os:config name="ObjectStore_Config" doc:name="ObjectStore Config" doc:id="objectstore-config">
+        <os:connection/>
+    </os:config>
+
+    <!-- File Configuration for Error Storage -->
+    <file:config name="Error_File_Config" doc:name="File Config" doc:id="error-file-config">
+        <file:connection workingDir="${storage.errorFilePath}"/>
+    </file:config>
+
+    <!-- ServiceNow Configuration (commented out until ServiceNow connector is added) -->
+    <!--
+    <servicenow:config name="ServiceNow_Config" doc:name="ServiceNow Config" doc:id="servicenow-config">
+        <servicenow:basic-connection 
+            username="${servicenow.username}" 
+            password="${servicenow.password}" 
+            serviceNowUrl="${servicenow.url}"/>
+    </servicenow:config>
+    -->
+
+</mule>

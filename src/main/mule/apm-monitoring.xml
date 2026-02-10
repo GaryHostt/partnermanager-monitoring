@@ -1,0 +1,260 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" 
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:http="http://www.mulesoft.org/schema/mule/http"
+      xmlns:os="http://www.mulesoft.org/schema/mule/os"
+      xmlns:file="http://www.mulesoft.org/schema/mule/file"
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+        http://www.mulesoft.org/schema/mule/os http://www.mulesoft.org/schema/mule/os/current/mule-os.xsd
+        http://www.mulesoft.org/schema/mule/file http://www.mulesoft.org/schema/mule/file/current/mule-file.xsd
+        http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd">
+
+    <!-- Import Global Configurations -->
+    <import file="global.xml"/>
+
+    <!-- Main Scheduler Flow - Triggers Partner Manager API Monitoring -->
+    <flow name="partner-manager-monitoring-scheduler" doc:id="partner-manager-monitoring-scheduler">
+        <!-- Scheduler - runs every 5 minutes -->
+        <scheduler doc:name="Partner Manager Error Monitor Scheduler" doc:id="pm-error-scheduler">
+            <scheduling-strategy>
+                <fixed-frequency frequency="${scheduler.frequency}" timeUnit="${scheduler.timeUnit}" startDelay="${scheduler.initialDelay}" startDelayTimeUnit="${scheduler.initialDelayUnit}"/>
+            </scheduling-strategy>
+        </scheduler>
+        
+        <!-- Set Correlation ID for tracking -->
+        <set-variable variableName="correlationId" value='#["${logging.correlationPrefix}" ++ uuid()]' doc:name="Set Correlation ID" doc:id="set-correlation-id"/>
+        
+        <!-- Log start of processing -->
+        <logger level="INFO" doc:name="Log Start" doc:id="log-start" 
+                message="Starting Partner Manager monitoring"/>
+        
+        <!-- Get Watermark from Object Store -->
+        <flow-ref name="get-watermark-subflow" doc:name="Get Watermark" doc:id="get-watermark-ref"/>
+        
+        <!-- Call Partner Manager API -->
+        <flow-ref name="call-partner-manager-api-subflow" doc:name="Call Partner Manager API" doc:id="call-pm-api-ref"/>
+        
+        <!-- Process API Response -->
+        <flow-ref name="process-api-response-subflow" doc:name="Process API Response" doc:id="process-response-ref"/>
+        
+        <!-- Update Watermark -->
+        <flow-ref name="update-watermark-subflow" doc:name="Update Watermark" doc:id="update-watermark-ref"/>
+        
+        <!-- Log completion -->
+        <logger level="INFO" doc:name="Log Completion" doc:id="log-completion" 
+                message="Completed Partner Manager monitoring"/>
+        
+        <!-- Error Handler -->
+        <error-handler>
+            <on-error-continue enableNotifications="true" logException="true" doc:name="On Error Continue" doc:id="scheduler-on-error-continue" type="ANY">
+                <logger level="ERROR" doc:name="Log Scheduler Error" doc:id="scheduler-error-logger" 
+                        message="Scheduler Error occurred"/>
+            </on-error-continue>
+        </error-handler>
+    </flow>
+
+    <!-- Subflow: Get Watermark from Object Store -->
+    <sub-flow name="get-watermark-subflow" doc:id="get-watermark-subflow">
+        <logger level="DEBUG" doc:name="Log Get Watermark Start" doc:id="log-get-watermark-start" 
+                message="Getting watermark from Object Store"/>
+        
+        <try doc:name="Try Get Watermark" doc:id="try-get-watermark">
+            <os:retrieve key="${storage.watermarkKey}" config-ref="ObjectStore_Config" doc:name="Retrieve Watermark" doc:id="retrieve-watermark"/>
+            <set-variable variableName="lastProcessedTimestamp" value="#[payload]" doc:name="Set Last Processed Timestamp" doc:id="set-last-timestamp"/>
+            
+            <error-handler>
+                <on-error-continue enableNotifications="true" logException="false" doc:name="On Error Continue (Not Found)" doc:id="watermark-not-found" type="OS:KEY_NOT_FOUND">
+                    <set-variable variableName="lastProcessedTimestamp" value="${storage.defaultWatermark}" doc:name="Set Default Watermark" doc:id="set-default-watermark"/>
+                    <logger level="INFO" doc:name="Log Default Watermark" doc:id="log-default-watermark" 
+                            message="No watermark found, using default"/>
+                </on-error-continue>
+            </error-handler>
+        </try>
+        
+        <logger level="DEBUG" doc:name="Log Current Watermark" doc:id="log-current-watermark" 
+                message="Retrieved watermark successfully"/>
+    </sub-flow>
+
+    <!-- Subflow: Call Partner Manager API -->
+    <sub-flow name="call-partner-manager-api-subflow" doc:id="call-partner-manager-api-subflow">
+        <logger level="DEBUG" doc:name="Log API Call Start" doc:id="log-api-call-start" 
+                message="Calling Partner Manager API"/>
+        
+        <!-- Set Authorization header with access token -->
+        <set-variable variableName="authHeader" value='#["Bearer " ++ "${api.partnerManager.accessToken}"]' doc:name="Set Authorization Header" doc:id="set-auth-header"/>
+        
+        <http:request method="GET" doc:name="GET Partner Manager Errors" doc:id="get-pm-errors" 
+                     config-ref="Partner_Manager_HTTP_Request_configuration" 
+                     path="${api.partnerManager.path}"
+                     responseTimeout="${api.partnerManager.timeout}">
+            <http:headers>
+                <http:header key="Authorization" value="#[vars.authHeader]"/>
+            </http:headers>
+        </http:request>
+        
+        <logger level="DEBUG" doc:name="Log API Response" doc:id="log-api-response" 
+                message="API Response received"/>
+    </sub-flow>
+
+    <!-- Subflow: Process API Response -->
+    <sub-flow name="process-api-response-subflow" doc:id="process-api-response-subflow">
+        <logger level="DEBUG" doc:name="Log Processing Start" doc:id="log-processing-start" 
+                message="Processing API response"/>
+        
+        <!-- Parse JSON Response -->
+        <ee:transform doc:name="Parse Response and Extract Errors" doc:id="parse-response">
+            <ee:message>
+                <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+// Handle different response structures from Partner Manager API
+if (payload is Array) 
+    payload filter ($.status == "ERRORED" or $.status == "ERROR" or $.transmissionStatus == "ERRORED")
+else if (payload.results is Array)
+    payload.results filter ($.status == "ERRORED" or $.status == "ERROR" or $.transmissionStatus == "ERRORED")
+else if (payload.data is Array)
+    payload.data filter ($.status == "ERRORED" or $.status == "ERROR" or $.transmissionStatus == "ERRORED")
+else if (payload.content is Array)
+    payload.content filter ($.status == "ERRORED" or $.status == "ERROR" or $.transmissionStatus == "ERRORED")
+else []]]></ee:set-payload>
+            </ee:message>
+        </ee:transform>
+        
+        <!-- Set processed records count -->
+        <set-variable variableName="processedRecords" value="#[sizeOf(payload)]" doc:name="Set Processed Records Count" doc:id="set-processed-count"/>
+        <set-variable variableName="newWatermark" value="#[now() as String]" doc:name="Set New Watermark" doc:id="set-new-watermark"/>
+        
+        <logger level="INFO" doc:name="Log Records Found" doc:id="log-records-found" 
+                message="Found error records to process"/>
+        
+        <!-- Process each error record if any found -->
+        <choice doc:name="Check if errors found" doc:id="check-errors-found">
+            <when expression="#[vars.processedRecords > 0]">
+                <foreach doc:name="Process Each Error" doc:id="process-each-error" collection="#[payload]">
+                    <set-variable variableName="currentError" value="#[payload]" doc:name="Set Current Error" doc:id="set-current-error"/>
+                    
+                    <logger level="DEBUG" doc:name="Log Processing Error" doc:id="log-processing-error" 
+                            message="Processing error record"/>
+                    
+                    <!-- Try to send to ServiceNow -->
+                    <flow-ref name="send-to-servicenow-subflow" doc:name="Send to ServiceNow" doc:id="send-to-servicenow-ref"/>
+                </foreach>
+            </when>
+            <otherwise>
+                <logger level="INFO" doc:name="Log No Errors" doc:id="log-no-errors" 
+                        message="No new error records found"/>
+            </otherwise>
+        </choice>
+    </sub-flow>
+
+    <!-- Subflow: Send to ServiceNow -->
+    <sub-flow name="send-to-servicenow-subflow" doc:id="send-to-servicenow-subflow">
+        <try doc:name="Try ServiceNow" doc:id="try-servicenow">
+            <logger level="DEBUG" doc:name="Log ServiceNow Attempt" doc:id="log-servicenow-attempt" 
+                    message="Attempting to send error to ServiceNow"/>
+            
+            <!-- Transform error for ServiceNow -->
+            <ee:transform doc:name="Transform for ServiceNow" doc:id="transform-for-servicenow">
+                <ee:message>
+                    <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+    // TODO: Configure these fields according to your ServiceNow instance requirements
+    short_description: "Partner Manager Error: " ++ (vars.currentError.id default vars.currentError.transmissionId default "Unknown"),
+    description: "Error details from Partner Manager API:\n" ++ write(vars.currentError, "application/json"),
+    category: "Partner Manager",
+    subcategory: "Transmission Error",
+    priority: "3",
+    state: "1",
+    caller_id: "system",
+    correlation_id: vars.correlationId,
+    // Additional fields that might be useful
+    u_transmission_id: vars.currentError.transmissionId default "",
+    u_partner_name: vars.currentError.partnerName default "",
+    u_error_code: vars.currentError.errorCode default "",
+    u_error_message: vars.currentError.errorMessage default ""
+}]]></ee:set-payload>
+                </ee:message>
+            </ee:transform>
+            
+            <!-- TODO: Configure ServiceNow operation based on your requirements -->
+            <!-- 
+            <servicenow:invoke doc:name="Create ServiceNow Record" doc:id="create-servicenow-record" 
+                              config-ref="ServiceNow_Config" 
+                              operation="insert" 
+                              table="${servicenow.table}"/>
+            -->
+            
+            <!-- Placeholder for ServiceNow operation - log instead for now -->
+            <logger level="INFO" doc:name="Log ServiceNow Success (Placeholder)" doc:id="log-servicenow-success" 
+                    message="[PLACEHOLDER] Successfully would send to ServiceNow"/>
+            
+            <error-handler>
+                <on-error-continue enableNotifications="true" logException="true" doc:name="ServiceNow Error" doc:id="servicenow-error">
+                    <logger level="ERROR" doc:name="Log ServiceNow Error" doc:id="log-servicenow-error" 
+                            message="Failed to send to ServiceNow"/>
+                    
+                    <!-- Fallback: Write to local file -->
+                    <flow-ref name="write-error-to-file-subflow" doc:name="Write Error to File" doc:id="write-error-to-file-ref"/>
+                </on-error-continue>
+            </error-handler>
+        </try>
+    </sub-flow>
+
+    <!-- Subflow: Write Error to File (Fallback) -->
+    <sub-flow name="write-error-to-file-subflow" doc:id="write-error-to-file-subflow">
+        <logger level="INFO" doc:name="Log File Write Attempt" doc:id="log-file-write-attempt" 
+                message="Writing error to local file as fallback"/>
+        
+        <!-- Prepare error data for file -->
+        <ee:transform doc:name="Prepare Error for File" doc:id="prepare-error-for-file">
+            <ee:message>
+                <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+    timestamp: now(),
+    correlationId: vars.correlationId,
+    originalError: vars.currentError,
+    processingError: "ServiceNow processing failed"
+}]]></ee:set-payload>
+            </ee:message>
+        </ee:transform>
+        
+        <!-- Write to file -->
+        <file:write doc:name="Write Error to File" doc:id="write-error-file" 
+                   config-ref="Error_File_Config"
+                   path='#["${storage.fileNamePrefix}" ++ (now() as String {format: "yyyy-MM-dd-HH-mm-ss"}) ++ "-" ++ vars.correlationId ++ ".json"]'>
+        </file:write>
+        
+        <logger level="INFO" doc:name="Log File Write Success" doc:id="log-file-write-success" 
+                message="Successfully wrote error to file"/>
+    </sub-flow>
+
+    <!-- Subflow: Update Watermark -->
+    <sub-flow name="update-watermark-subflow" doc:id="update-watermark-subflow">
+        <choice doc:name="Check if should update watermark" doc:id="check-update-watermark">
+            <when expression="#[vars.processedRecords > 0]">
+                <logger level="DEBUG" doc:name="Log Watermark Update" doc:id="log-watermark-update" 
+                        message="Updating watermark"/>
+                
+                <os:store key="${storage.watermarkKey}" config-ref="ObjectStore_Config" doc:name="Store New Watermark" doc:id="store-new-watermark">
+                    <os:value>#[vars.newWatermark]</os:value>
+                </os:store>
+                
+                <logger level="INFO" doc:name="Log Watermark Updated" doc:id="log-watermark-updated" 
+                        message="Watermark updated successfully"/>
+            </when>
+            <otherwise>
+                <logger level="DEBUG" doc:name="Log Skip Watermark Update" doc:id="log-skip-watermark-update" 
+                        message="Skipping watermark update (no records processed)"/>
+            </otherwise>
+        </choice>
+    </sub-flow>
+
+</mule>

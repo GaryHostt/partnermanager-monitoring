@@ -1,0 +1,54 @@
+# APM Monitoring Application Configuration
+# Update these values according to your environment
+
+api:
+  partnerManager:
+    # Base URL for Partner Manager API
+    baseUrl: "https://anypoint.mulesoft.com"
+    # API path with placeholders for orgId and envId
+    path: "/partnermanager/tracking/api/v1/organizations/${api.partnerManager.orgId}/environments/${api.partnerManager.envId}/activity/transmissions"
+    # Organization and Environment IDs (replace with your actual values)
+    orgId: "YOUR_ORG_ID"
+    envId: "YOUR_ENV_ID"
+    # Access token for API authentication (use secure properties in production)
+    accessToken: "${secure::api.access.token}"
+    # Search parameters
+    searchString: "status:ERRORED"
+    # Timeout settings
+    timeout: "30000"
+    
+servicenow:
+  # ServiceNow instance configuration (OPTIONAL - leave as-is if not using ServiceNow)
+  # If ServiceNow is not configured, errors will be written to local files automatically
+  url: "${secure::servicenow.url}"
+  username: "${secure::servicenow.username}"
+  password: "${secure::servicenow.password}"
+  # Table to insert records (typically incident or problem)
+  table: "incident"
+  
+scheduler:
+  # How often to poll for errors
+  frequency: "5"
+  timeUnit: "MINUTES"
+  # Initial delay before first execution
+  initialDelay: "30"
+  initialDelayUnit: "SECONDS"
+  
+storage:
+  # Local file storage for errors (used when ServiceNow is not configured or fails)
+  # Errors are always written here as a fallback, even if ServiceNow is configured
+  errorFilePath: "/tmp/partner-manager-errors/"
+  fileNamePrefix: "pm-errors-"
+  # Object Store watermark key
+  watermarkKey: "lastProcessedTimestamp"
+  # Default watermark (ISO 8601 format) - adjust as needed
+  defaultWatermark: "2024-01-01T00:00:00.000Z"
+  
+logging:
+  # Correlation ID prefix for tracking
+  correlationPrefix: "PM-MON-"
+  
+app:
+  # Application metadata
+  name: "APM-Monitoring"
+  version: "1.0.0"
